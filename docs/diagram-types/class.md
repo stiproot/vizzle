@@ -446,14 +446,24 @@ and `serve`. `--group-by component` is refused on `diff`, where the parsed set
 is the touched files and component ownership would be a guess.
 
 **Selecting nothing is an error, not an empty diagram.** On every command that
-walks a directory (`class`, `component`, `serve`, and `doc`, whose manifests
-carry the same selection), `-I` globs are matched against paths relative to
-the walked directory. When they keep no source from a tree that has some, the
-command fails and says so, naming how many sources there were and, when a glob
-repeats the end of the directory's own path (`apps/api/src/**` under
-`apps/api`), suggesting the stripped spelling. When the globs match only
-sources the excludes remove (tests are excluded by default), the error says
-that instead. A tree with no sources at all, or one emptied by `-E` or `-l`
+walks a directory (`class`, `component`, `serve`, `doc`, whose manifests carry
+the same selection, and each pass of `hybrid`), `-I` globs are matched against
+paths relative to the walked directory. When they keep no source from a tree
+that has some, the error names the rule that emptied the selection, found by
+dropping one rule at a time (on the error path only):
+
+| The globs | The error says |
+|---|---|
+| match nothing under the directory | how many sources there were, that globs are relative to the directory, and, when a glob spells the directory's own path first (`apps/api/src/**` under `apps/api`, or an absolute path under it), the stripped spelling, offered only if it selects something and never empty |
+| match only sources the language restriction removes | the language restriction |
+| match only sources the caller's own excludes remove | the exclude globs |
+| match only test sources | the default test exclusion |
+
+`class`, `component` and `hybrid` fail with that message (a `hybrid` pass is
+reported as a pass that could not run). `doc` reports it as an `empty:`
+document and carries on, so one bad scope does not hide the rest
+(curated-diagrams.md §5.3). `serve` shows it on the page, which reloads when
+the files change. A tree with no sources at all, or one emptied by `-E` or `-l`
 alone, still draws an empty diagram: there the selection did what it said.
 Why an error: a blank diagram reads as "this code has no structure", and the
 real cause, a glob written from the repository root, was invisible

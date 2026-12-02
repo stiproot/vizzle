@@ -95,8 +95,9 @@ tree that has sources are an error that suggests the right spelling. Cheaper sti
   per file) and reads better when the scope is already a single package.
 - `--group-by component --split <dir>` — for a package that is one manifest but
   many subsystems: each direct child of `<dir>` gets its own `namespace`, the
-  same split `vizzle component --split` draws. Refused without `--group-by
-  component`, where it would change nothing.
+  same split `vizzle component --split` draws. Mermaid output only; refused
+  without `--group-by component` or with `-f html|json`, where it would change
+  nothing.
 
 ### Keeping a diagram true: `vizzle doc`
 

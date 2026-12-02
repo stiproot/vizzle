@@ -22,7 +22,14 @@ fn default_test_globs() -> Vec<String> {
         .collect()
 }
 
+// A `ValueError` subclass, so every existing `except ValueError` still holds
+// and a caller that diagrams many scopes can tell this one apart.
+pyo3::create_exception!(_core, EmptySelectionError, PyValueError);
+
 fn to_py_err(err: anyhow::Error) -> PyErr {
+    if err.downcast_ref::<vc::EmptySelection>().is_some() {
+        return EmptySelectionError::new_err(format!("{err:#}"));
+    }
     PyValueError::new_err(format!("{err:#}"))
 }
 
@@ -631,6 +638,10 @@ fn hybrid_svg(
 #[pymodule]
 #[pyo3(name = "_core")]
 fn vizzle_core_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add(
+        "EmptySelectionError",
+        m.py().get_type::<EmptySelectionError>(),
+    )?;
     m.add_function(wrap_pyfunction!(class_diagram_from_dir, m)?)?;
     m.add_function(wrap_pyfunction!(class_diagram_from_files, m)?)?;
     m.add_function(wrap_pyfunction!(class_diagram_diff, m)?)?;

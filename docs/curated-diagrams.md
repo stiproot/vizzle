@@ -265,7 +265,14 @@ A managed document whose regenerated diagram has **zero classes** is an error,
 for both `vizzle doc` and `vizzle doc --check`, naming the document and the
 scope or entries that matched nothing, with a non-zero exit. A scope `path`
 naming a file or directory that holds no supported source — or one the
-`include`/`exclude`/`lang` filters remove entirely — is the usual cause.
+`exclude`/`lang` filters remove entirely — is the usual cause.
+
+When `include` globs keep no source from a scope that has some, the `empty:`
+line carries the selection's own reason instead (globs spelled against the
+wrong base, with the corrected spelling when one works; or the language, the
+excludes or the test exclusion removing what they matched; class.md §8).
+Every document is still checked: the report lists each empty one, and the exit
+status is the same non-zero one.
 
 This is not pedantry. `--check` compares the document to a regenerated fence
 and passes when they agree; an empty fence compared to an empty fence is

@@ -554,6 +554,11 @@ def doc_command(
                     **_render_kwargs(scope.members, False, scope.group, False, scope.direction, None),
                 )
             updated = doc.with_diagram(diagram)
+        except _core.EmptySelectionError as err:
+            # Reported with the other empty documents, so one bad scope does not
+            # hide the rest from a `--check` run. Spec: curated-diagrams.md §5.3.
+            empty.append((path, str(err)))
+            continue
         except (ValueError, managed.ManagedDocError) as err:
             raise click.ClickException(f"{path}: {err}") from err
 

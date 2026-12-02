@@ -71,6 +71,20 @@ pub struct DiffDiagram {
 /// A file set as the entry points take it: repo-relative `(path, contents)` pairs.
 pub type Files = Vec<(String, String)>;
 
+/// Include globs kept no source from a tree that has some. Its own type so a
+/// caller that diagrams many scopes (`vizzle doc`) can report it per scope and
+/// carry on, where any other error stops it.
+#[derive(Debug)]
+pub struct EmptySelection(pub String);
+
+impl std::fmt::Display for EmptySelection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EmptySelection {}
+
 /// The one definition of "a test source file". Selection appends these to the
 /// caller's excludes unless tests are opted in, and `--stats` counts changed
 /// files against the same globs. The core owns the rule so that the trailer can
@@ -143,23 +157,36 @@ impl SelectOptions {
         if without.is_empty() {
             return Ok(files);
         }
-        // The globs did match, but only sources the exclusions remove: a
-        // different mistake, with a different fix.
-        if !walk::collect_files(root, &self.include, &[], &langs)?.is_empty() {
-            anyhow::bail!(
-                "the include globs ({}) match only sources that the excludes remove{}",
-                self.include.join(", "),
-                if self.tests {
-                    ""
-                } else {
-                    " (tests are excluded unless asked for)"
-                }
-            );
+        // The probes below run on this error path only. Each drops one rule to
+        // find the one that emptied the selection: each mistake has its own
+        // fix, and a message naming the wrong rule sends the reader to the
+        // wrong flag.
+        let globs = self.include.join(", ");
+        let matches = |include: &[String], exclude: &[String], langs: &[model::Language]| {
+            walk::collect_files(root, include, exclude, langs).map(|f| !f.is_empty())
+        };
+        if !matches(&self.include, &[], &[])? {
+            let selects =
+                |glob: &str| matches(&[glob.to_owned()], &exclude, &langs).unwrap_or(false);
+            return Err(EmptySelection(walk::include_matched_nothing(
+                root,
+                &self.include,
+                without.len(),
+                selects,
+            ))
+            .into());
         }
-        anyhow::bail!(
-            "{}",
-            walk::include_matched_nothing(root, &self.include, without.len())
-        )
+        let cause = if !matches(&self.include, &[], &langs)? {
+            format!("the language restriction ({})", self.langs.join(", "))
+        } else if !matches(&self.include, &self.exclude, &langs)? {
+            "the exclude globs".to_owned()
+        } else {
+            "the default test exclusion (tests are excluded unless asked for)".to_owned()
+        };
+        Err(EmptySelection(format!(
+            "the include globs ({globs}) match only sources that {cause} removes"
+        ))
+        .into())
     }
 
     /// The selection as a reader sees it in a legend or trailer, one entry per

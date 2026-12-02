@@ -203,21 +203,30 @@ pub fn collect_files(
 
 /// Why include globs that kept nothing are an error, worded for the reader
 /// who wrote them. `available` is how many sources the tree has without the
-/// include globs.
+/// include globs; `selects` says whether a candidate glob would select any, so
+/// only a suggestion that works is offered.
 ///
-/// The usual cause is a glob spelled from the repository root while the walk
-/// starts at a subdirectory, so a glob whose leading segments repeat the end of
-/// the root's own path gets the stripped spelling as a suggestion.
-pub fn include_matched_nothing(root: &Path, include: &[String], available: usize) -> String {
+/// The usual cause is a glob spelled from the repository root (or as an
+/// absolute path) while the walk starts at a subdirectory, so a glob that
+/// spells the root's own path before the part that matters gets the stripped
+/// spelling as a suggestion.
+pub(crate) fn include_matched_nothing(
+    root: &Path,
+    include: &[String],
+    available: usize,
+    selects: impl Fn(&str) -> bool,
+) -> String {
     let shown = root.display();
     let mut message = format!(
         "the include globs ({}) match none of the {available} source files under {shown}: \
-         include globs are matched against paths relative to {shown}, not to the repository root",
+         include globs are matched against paths relative to {shown}, not against absolute \
+         paths or paths from the repository root",
         include.join(", ")
     );
     let suggestions: Vec<String> = include
         .iter()
         .filter_map(|glob| glob_relative_to_root(root, glob))
+        .filter(|glob| selects(glob))
         .collect();
     if !suggestions.is_empty() {
         message.push_str(&format!("; did you mean {}?", suggestions.join(", ")));
@@ -225,30 +234,40 @@ pub fn include_matched_nothing(root: &Path, include: &[String], available: usize
     message
 }
 
-/// `glob` with the leading literal segments that repeat the end of `root`'s
-/// path removed (`apps/api/src/**` under `…/apps/api` → `src/**`); None when
-/// no leading segment repeats it.
+/// `glob` respelled relative to `root`: an absolute glob under the root loses
+/// the root's path (`/repo/apps/api/src/**` → `src/**`), and a relative one
+/// loses the leading segments that repeat the end of the root's path
+/// (`apps/api/src/**` under `…/apps/api` → `src/**`). None when neither
+/// applies or nothing would be left.
 fn glob_relative_to_root(root: &Path, glob: &str) -> Option<String> {
     let absolute = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let tail: Vec<String> = absolute
-        .components()
-        .filter_map(|c| match c {
-            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect();
-    let segments: Vec<&str> = glob.trim_start_matches("./").split('/').collect();
-    // The longest repeat first, so `a/b/x` under `…/a/b` strips both segments.
-    (1..segments.len())
-        .rev()
-        .find(|&n| {
-            n <= tail.len()
-                && segments[..n]
-                    .iter()
-                    .zip(&tail[tail.len() - n..])
-                    .all(|(segment, part)| *segment == part)
-        })
-        .map(|n| segments[n..].join("/"))
+    let stripped = if glob.starts_with('/') {
+        [absolute.as_path(), root]
+            .iter()
+            .find_map(|base| glob.strip_prefix(&format!("{}/", base.display())))
+            .map(str::to_owned)
+    } else {
+        let tail: Vec<String> = absolute
+            .components()
+            .filter_map(|c| match c {
+                std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect();
+        let segments: Vec<&str> = glob.trim_start_matches("./").split('/').collect();
+        // The longest repeat first, so `a/b/x` under `…/a/b` strips both segments.
+        (1..segments.len())
+            .rev()
+            .find(|&n| {
+                n <= tail.len()
+                    && segments[..n]
+                        .iter()
+                        .zip(&tail[tail.len() - n..])
+                        .all(|(segment, part)| *segment == part)
+            })
+            .map(|n| segments[n..].join("/"))
+    };
+    stripped.filter(|rest| !rest.trim_matches('/').is_empty())
 }
 
 #[cfg(test)]
@@ -258,9 +277,13 @@ mod include_hint_tests {
     // Paths that do not exist: the hint falls back to the root as spelled.
     const ROOT: &str = "/no/such/checkout/apps/api";
 
+    fn message(glob: &str) -> String {
+        include_matched_nothing(Path::new(ROOT), &[glob.to_owned()], 3, |_| true)
+    }
+
     #[test]
     fn a_glob_spelled_from_the_repository_root_gets_the_stripped_spelling() {
-        let message = include_matched_nothing(Path::new(ROOT), &["apps/api/src/**".to_owned()], 3);
+        let message = message("apps/api/src/**");
         assert!(
             message.contains("relative to /no/such/checkout/apps/api"),
             "{message}"
@@ -269,15 +292,36 @@ mod include_hint_tests {
     }
 
     #[test]
+    fn an_absolute_glob_under_the_root_gets_the_relative_spelling() {
+        let message = message("/no/such/checkout/apps/api/src/**");
+        assert!(message.ends_with("did you mean src/**?"), "{message}");
+    }
+
+    #[test]
     fn a_glob_that_repeats_nothing_gets_no_suggestion() {
-        let message = include_matched_nothing(Path::new(ROOT), &["lib/**".to_owned()], 3);
+        let message = message("lib/**");
         assert!(!message.contains("did you mean"), "{message}");
         assert!(message.contains("none of the 3 source files"), "{message}");
     }
 
     #[test]
-    fn a_glob_that_is_only_the_root_is_not_stripped_to_nothing() {
-        assert_eq!(glob_relative_to_root(Path::new(ROOT), "api"), None);
+    fn a_glob_that_is_only_the_root_gets_no_empty_suggestion() {
+        // `apps/api/` would strip to "" and `api` has nothing after the root.
+        for glob in ["apps/api/", "api", "/no/such/checkout/apps/api/"] {
+            assert_eq!(glob_relative_to_root(Path::new(ROOT), glob), None, "{glob}");
+            assert!(!message(glob).contains("did you mean"), "{glob}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_that_selects_nothing_is_not_offered() {
+        let message = include_matched_nothing(
+            Path::new(ROOT),
+            &["apps/api/nowhere/**".to_owned()],
+            3,
+            |_| false,
+        );
+        assert!(!message.contains("did you mean"), "{message}");
     }
 }
 
