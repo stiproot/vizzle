@@ -598,7 +598,9 @@ change verdict and rendered size as JSON for tooling. `--split DIR` (§3.4, on
 are the two knobs for a single-manifest service; `--zoom FILE` (§6.4, `diff`,
 mermaid only) writes the class-level view beside the component diagram, and
 `--stats` then carries `zoom: {classes, chars, oversized}`. `serve` does not
-take `--split` yet. `--highlight NAME` and `--around NAME --depth N`
+take `--split` yet; `class --group-by component` does (class.md §6).
+Include globs that keep nothing are an error (class.md §8).
+`--highlight NAME` and `--around NAME --depth N`
 (`component` only) are the reader's lens from class.md §7b: names match a
 component's display name or its path, `--around` walks dependency edges, the
 mermaid carries `:::highlight` / `:::context` on the node lines, and the JSON

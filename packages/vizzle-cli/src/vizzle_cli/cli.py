@@ -413,6 +413,7 @@ def main() -> None:
 @main.command("class")
 @click.argument("path", type=click.Path(exists=True, path_type=Path), default=".")
 @select_options
+@split_option
 @lens_options
 @render_options
 def class_diagram(
@@ -421,6 +422,7 @@ def class_diagram(
     exclude: tuple[str, ...],
     lang: tuple[str, ...],
     tests: bool,
+    split: tuple[str, ...],
     highlight: tuple[str, ...],
     around: tuple[str, ...],
     depth: int,
@@ -438,10 +440,16 @@ def class_diagram(
 
     --highlight lights the named classes and dims the rest; --around NAME
     --depth N keeps only NAME and its neighbours. Both for the reader who
-    wants the diagram to carry the question it answers.
+    wants the diagram to carry the question it answers. --split DIR, with
+    --group-by component, nests each class under the subsystem it belongs to.
     """
     resolved_fmt = _resolve_format(fmt, output)
     lens = _lens_kwargs(highlight, around, depth)
+    grouping = _grouping(group_by, group)
+    # A split only changes which component owns a class, so anywhere else it
+    # would be accepted and draw nothing different: refuse it instead.
+    if split and (resolved_fmt != "mermaid" or grouping != "component"):
+        raise click.ClickException("--split on class needs --group-by component and mermaid output (class.md §6)")
     if resolved_fmt in ("html", "json"):
         graph_json = _core.graph_json_from_dir(
             str(path), include=list(include), exclude=list(exclude), tests=tests, langs=list(lang), **lens
@@ -465,8 +473,9 @@ def class_diagram(
         exclude=list(exclude),
         tests=tests,
         langs=list(lang),
+        splits=_split_paths(path, split),
         **lens,
-        **_render_kwargs(members, modules, _grouping(group_by, group), externals, direction, title),
+        **_render_kwargs(members, modules, grouping, externals, direction, title),
     )
     _emit_mermaid(diagram, output)
 
@@ -545,6 +554,11 @@ def doc_command(
                     **_render_kwargs(scope.members, False, scope.group, False, scope.direction, None),
                 )
             updated = doc.with_diagram(diagram)
+        except _core.EmptySelectionError as err:
+            # Reported with the other empty documents, so one bad scope does not
+            # hide the rest from a `--check` run. Spec: curated-diagrams.md §5.3.
+            empty.append((path, str(err)))
+            continue
         except (ValueError, managed.ManagedDocError) as err:
             raise click.ClickException(f"{path}: {err}") from err
 

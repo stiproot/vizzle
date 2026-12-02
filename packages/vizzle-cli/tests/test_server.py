@@ -145,6 +145,27 @@ def test_loopback_server_refuses_a_foreign_host_header() -> None:
         httpd.server_close()
 
 
+def test_a_page_the_core_refuses_shows_the_error_and_still_reloads() -> None:
+    """A selection the reader is mid-way through fixing must not end the request."""
+
+    def refuse() -> str:
+        raise ValueError("the include globs (x/**) match none of the 3 source files under .")
+
+    hub = server.ReloadHub()
+    httpd = server.make_server(refuse, hub, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as response:
+            body = response.read().decode()
+        assert response.status == 200
+        assert "Error: the include globs (x/**)" in body
+        assert "EventSource" in body, "the error page must keep the live-reload hook"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_host_classification() -> None:
     assert (
         server.host_is_loopback("127.0.0.1") and server.host_is_loopback("::1") and server.host_is_loopback("localhost")

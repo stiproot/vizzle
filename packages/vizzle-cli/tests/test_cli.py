@@ -1022,6 +1022,118 @@ def test_component_split_accepts_a_path_relative_to_the_walk_root(monolith: Path
     assert _component_count(result.output) == 4, result.output
 
 
+def test_class_split_nests_classes_under_each_subsystem(monolith: Path) -> None:
+    """One manifest, so without a split every class shares one namespace."""
+    whole = CliRunner().invoke(main, ["class", str(monolith / "svc"), "--group-by", "component"])
+    assert whole.exit_code == 0, whole.output
+    assert whole.output.count("namespace ") == 1, whole.output
+
+    split = CliRunner().invoke(main, ["class", str(monolith / "svc"), "--group-by", "component", "--split", "src/svc"])
+    assert split.exit_code == 0, split.output
+    for subsystem in ("api", "store", "audit"):
+        assert f"namespace {subsystem} {{" in split.output, split.output
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        ["--group-by", "module"],
+        ["--group-by", "component", "-f", "json"],
+        ["--group-by", "component", "-f", "html"],
+    ],
+)
+def test_class_split_is_refused_where_it_would_change_nothing(monolith: Path, extra: list[str]) -> None:
+    result = CliRunner().invoke(main, ["class", str(monolith / "svc"), "--split", "src/svc", *extra])
+    assert result.exit_code != 0
+    assert "--group-by component" in result.output
+
+
+@pytest.mark.parametrize("command", ["class", "component"])
+def test_include_globs_that_keep_nothing_are_an_error_with_the_scoped_spelling(monolith: Path, command: str) -> None:
+    """A glob spelled from the repository root used to draw an empty diagram."""
+    result = CliRunner().invoke(main, [command, str(monolith / "svc"), "-I", "svc/src/svc/api/**"])
+    assert result.exit_code != 0
+    assert "relative to" in result.output
+    assert "did you mean src/svc/api/**?" in result.output
+
+
+def test_include_globs_that_match_only_tests_name_the_test_exclusion(monolith: Path) -> None:
+    (monolith / "svc" / "tests").mkdir()
+    (monolith / "svc" / "tests" / "test_app.py").write_text("class Case: ...\n")
+    result = CliRunner().invoke(main, ["class", str(monolith / "svc"), "-I", "tests/**"])
+    assert result.exit_code != 0
+    assert "the default test exclusion" in result.output
+
+
+def test_include_globs_emptied_by_the_callers_excludes_name_the_excludes(monolith: Path) -> None:
+    """Not the test exclusion: the reader's own -E removed what -I matched."""
+    result = CliRunner().invoke(main, ["class", str(monolith / "svc"), "-I", "src/svc/api/**", "-E", "src/svc/api/**"])
+    assert result.exit_code != 0
+    assert "the exclude globs" in result.output
+    assert "test exclusion" not in result.output
+
+
+@pytest.mark.parametrize("command", ["class", "component"])
+def test_include_globs_emptied_by_the_language_restriction_name_it(monolith: Path, command: str) -> None:
+    (monolith / "svc" / "web").mkdir()
+    (monolith / "svc" / "web" / "app.ts").write_text("export class Page {}\n")
+    result = CliRunner().invoke(main, [command, str(monolith / "svc"), "-l", "python", "-I", "web/**"])
+    assert result.exit_code != 0
+    assert "the language restriction (python)" in result.output
+    assert "relative to" not in result.output
+
+
+def test_an_absolute_include_glob_gets_the_relative_spelling(monolith: Path) -> None:
+    root = (monolith / "svc").resolve()
+    result = CliRunner().invoke(main, ["class", str(root), "-I", f"{root}/src/svc/api/**"])
+    assert result.exit_code != 0
+    assert "did you mean src/svc/api/**?" in result.output
+
+
+def test_a_suggestion_that_would_select_nothing_is_not_offered(monolith: Path) -> None:
+    result = CliRunner().invoke(main, ["class", str(monolith / "svc"), "-I", "svc/src/svc/nowhere/**"])
+    assert result.exit_code != 0
+    assert "relative to" in result.output
+    assert "did you mean" not in result.output
+
+
+@pytest.mark.parametrize("flags", [["-E", "**"], ["-l", "typescript"]])
+def test_a_selection_emptied_without_include_globs_stays_an_empty_diagram(monolith: Path, flags: list[str]) -> None:
+    """-E and -l did what they said; only -I can be spelled against the wrong base."""
+    result = CliRunner().invoke(main, ["component", str(monolith / "svc"), *flags])
+    assert result.exit_code == 0, result.output
+
+
+def test_doc_check_reports_every_document_whose_include_keeps_nothing(tmp_path: Path) -> None:
+    """One bad scope must not hide the next from a --check run."""
+    src = tmp_path / "src" / "pkg"
+    src.mkdir(parents=True)
+    (src / "alpha.py").write_text("class Alpha: ...\n")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    bad = []
+    for name in ("one", "two"):
+        doc = docs / f"{name}.md"
+        doc.write_text(
+            f"# {name}\n\n"
+            '<!-- gen:c4-code {"scope":{"path":"src/pkg","include":["src/pkg/alpha.py"]}} -->\n\n'
+            "```mermaid\nstale\n```\n"
+        )
+        bad.append(doc)
+
+    result = CliRunner().invoke(main, ["doc", *map(str, bad), "--root", str(tmp_path), "--check"])
+    assert result.exit_code != 0
+    for doc in bad:
+        assert f"empty: {doc}: " in result.output, result.output
+    assert "did you mean alpha.py?" in result.output
+
+
+def test_include_globs_on_a_tree_with_no_sources_stay_an_empty_diagram(tmp_path: Path) -> None:
+    result = CliRunner().invoke(main, ["component", str(tmp_path), "-I", "src/**"])
+    assert result.exit_code == 0, result.output
+
+
 def test_component_split_rejects_a_missing_directory(monolith: Path) -> None:
     result = CliRunner().invoke(main, ["component", str(monolith), "--split", "svc/src/nowhere"])
     assert result.exit_code != 0

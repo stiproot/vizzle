@@ -84,13 +84,20 @@ uvx vizzle class <path> -I 'src/the/part/you/care/about/**'
 ```
 
 An unscoped `class` diagram on a large repo is ~30k tokens. **Always scope it
-with `-I`** unless the repo is small or you have budgeted for it. Cheaper still:
+with `-I`** unless the repo is small or you have budgeted for it. `-I` globs are
+relative to `<path>`, not to the repository root: globs that keep nothing from a
+tree that has sources are an error that suggests the right spelling. Cheaper still:
 
 - `--no-members` — classes and relations without fields and methods.
 - `-l python` / `-l typescript` / `-l rust` — one language only.
 - `--group-by component` — one `namespace` per package, so the diagram reads as
   "what is each component made of". `--group-by module` is finer (one namespace
   per file) and reads better when the scope is already a single package.
+- `--group-by component --split <dir>` — for a package that is one manifest but
+  many subsystems: each direct child of `<dir>` gets its own `namespace`, the
+  same split `vizzle component --split` draws. Mermaid output only; refused
+  without `--group-by component` or with `-f html|json`, where it would change
+  nothing.
 
 ### Keeping a diagram true: `vizzle doc`
 

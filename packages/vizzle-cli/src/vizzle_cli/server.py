@@ -6,6 +6,7 @@ reload event to connected browsers whenever a watched source file changes.
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import os
 import threading
@@ -93,7 +94,14 @@ def make_server(
                 self.send_error(404)
 
         def _serve_page(self) -> None:
-            body = inject_live_reload(build_page()).encode()
+            try:
+                page = build_page()
+            except ValueError as err:
+                # A selection the reader is still editing (or any input the core
+                # refuses) shows on the page, which reloads once the files change,
+                # rather than ending the request with a traceback on the terminal.
+                page = f"<!doctype html><title>vizzle</title><pre>Error: {html.escape(str(err))}</pre>"
+            body = inject_live_reload(page).encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

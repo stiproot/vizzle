@@ -71,6 +71,20 @@ pub struct DiffDiagram {
 /// A file set as the entry points take it: repo-relative `(path, contents)` pairs.
 pub type Files = Vec<(String, String)>;
 
+/// Include globs kept no source from a tree that has some. Its own type so a
+/// caller that diagrams many scopes (`vizzle doc`) can report it per scope and
+/// carry on, where any other error stops it.
+#[derive(Debug)]
+pub struct EmptySelection(pub String);
+
+impl std::fmt::Display for EmptySelection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EmptySelection {}
+
 /// The one definition of "a test source file". Selection appends these to the
 /// caller's excludes unless tests are opted in, and `--stats` counts changed
 /// files against the same globs. The core owns the rule so that the trailer can
@@ -127,6 +141,54 @@ impl SelectOptions {
         walk::Selector::new(&self.include, &self.exclusions(), &self.languages()?)
     }
 
+    /// Walk `root` under this selection. Include globs that keep nothing from
+    /// a tree that does have sources are an error, not an empty diagram: a
+    /// blank diagram reads as "this code has no structure", when the cause is
+    /// a glob spelled against the wrong base. An empty tree, or one emptied by
+    /// excludes or languages alone, stays an empty diagram.
+    fn collect(&self, root: &Path) -> Result<Files> {
+        let langs = self.languages()?;
+        let exclude = self.exclusions();
+        let files = walk::collect_files(root, &self.include, &exclude, &langs)?;
+        if !files.is_empty() || self.include.is_empty() {
+            return Ok(files);
+        }
+        let without = walk::collect_files(root, &[], &exclude, &langs)?;
+        if without.is_empty() {
+            return Ok(files);
+        }
+        // The probes below run on this error path only. Each drops one rule to
+        // find the one that emptied the selection: each mistake has its own
+        // fix, and a message naming the wrong rule sends the reader to the
+        // wrong flag.
+        let globs = self.include.join(", ");
+        let matches = |include: &[String], exclude: &[String], langs: &[model::Language]| {
+            walk::collect_files(root, include, exclude, langs).map(|f| !f.is_empty())
+        };
+        if !matches(&self.include, &[], &[])? {
+            let selects =
+                |glob: &str| matches(&[glob.to_owned()], &exclude, &langs).unwrap_or(false);
+            return Err(EmptySelection(walk::include_matched_nothing(
+                root,
+                &self.include,
+                without.len(),
+                selects,
+            ))
+            .into());
+        }
+        let cause = if !matches(&self.include, &[], &langs)? {
+            format!("the language restriction ({})", self.langs.join(", "))
+        } else if !matches(&self.include, &self.exclude, &langs)? {
+            "the exclude globs".to_owned()
+        } else {
+            "the default test exclusion (tests are excluded unless asked for)".to_owned()
+        };
+        Err(EmptySelection(format!(
+            "the include globs ({globs}) match only sources removed by {cause}"
+        ))
+        .into())
+    }
+
     /// The selection as a reader sees it in a legend or trailer, one entry per
     /// rule; empty when nothing is filtered. Speaks in rule names, not CLI flag
     /// spellings — the core does not know how the CLI spells `-E`.
@@ -168,12 +230,7 @@ pub fn diagram_from_dir(
     render: &RenderOptions,
     lens: &Lens,
 ) -> Result<String> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let graph = parse::parse_files_with_manifests(&files, &manifests)?;
     let (graph, lit) = apply_class_lens(graph, lens)?;
@@ -336,12 +393,7 @@ fn select_both(
 
 /// Render a curated diagram (docs/curated-diagrams.md) for the repo at `root`.
 pub fn curated_from_dir(root: &Path, select: &SelectOptions, manifest: &str) -> Result<String> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let graph = parse::parse_files_with_manifests(&files, &manifests)?;
     let manifest = curated::parse_manifest(manifest)?;
@@ -350,12 +402,7 @@ pub fn curated_from_dir(root: &Path, select: &SelectOptions, manifest: &str) -> 
 
 /// Export the class graph for every supported source file under `root` as JSON.
 pub fn json_from_dir(root: &Path, select: &SelectOptions, lens: &Lens) -> Result<String> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let graph = parse::parse_files_with_manifests(&files, &manifests)?;
     let (graph, lit) = apply_class_lens(graph, lens)?;
@@ -397,12 +444,7 @@ fn component_graph_from_dir(
     root: &Path,
     select: &SelectOptions,
 ) -> Result<component::ComponentGraph> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let mut graph = component::build(&files, &manifests, &select.splits)?;
     graph.selection = select.describe();
