@@ -201,6 +201,86 @@ pub fn collect_files(
     Ok(files)
 }
 
+/// Why include globs that kept nothing are an error, worded for the reader
+/// who wrote them. `available` is how many sources the tree has without the
+/// include globs.
+///
+/// The usual cause is a glob spelled from the repository root while the walk
+/// starts at a subdirectory, so a glob whose leading segments repeat the end of
+/// the root's own path gets the stripped spelling as a suggestion.
+pub fn include_matched_nothing(root: &Path, include: &[String], available: usize) -> String {
+    let shown = root.display();
+    let mut message = format!(
+        "the include globs ({}) match none of the {available} source files under {shown}: \
+         include globs are matched against paths relative to {shown}, not to the repository root",
+        include.join(", ")
+    );
+    let suggestions: Vec<String> = include
+        .iter()
+        .filter_map(|glob| glob_relative_to_root(root, glob))
+        .collect();
+    if !suggestions.is_empty() {
+        message.push_str(&format!("; did you mean {}?", suggestions.join(", ")));
+    }
+    message
+}
+
+/// `glob` with the leading literal segments that repeat the end of `root`'s
+/// path removed (`apps/api/src/**` under `…/apps/api` → `src/**`); None when
+/// no leading segment repeats it.
+fn glob_relative_to_root(root: &Path, glob: &str) -> Option<String> {
+    let absolute = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let tail: Vec<String> = absolute
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    let segments: Vec<&str> = glob.trim_start_matches("./").split('/').collect();
+    // The longest repeat first, so `a/b/x` under `…/a/b` strips both segments.
+    (1..segments.len())
+        .rev()
+        .find(|&n| {
+            n <= tail.len()
+                && segments[..n]
+                    .iter()
+                    .zip(&tail[tail.len() - n..])
+                    .all(|(segment, part)| *segment == part)
+        })
+        .map(|n| segments[n..].join("/"))
+}
+
+#[cfg(test)]
+mod include_hint_tests {
+    use super::*;
+
+    // Paths that do not exist: the hint falls back to the root as spelled.
+    const ROOT: &str = "/no/such/checkout/apps/api";
+
+    #[test]
+    fn a_glob_spelled_from_the_repository_root_gets_the_stripped_spelling() {
+        let message = include_matched_nothing(Path::new(ROOT), &["apps/api/src/**".to_owned()], 3);
+        assert!(
+            message.contains("relative to /no/such/checkout/apps/api"),
+            "{message}"
+        );
+        assert!(message.ends_with("did you mean src/**?"), "{message}");
+    }
+
+    #[test]
+    fn a_glob_that_repeats_nothing_gets_no_suggestion() {
+        let message = include_matched_nothing(Path::new(ROOT), &["lib/**".to_owned()], 3);
+        assert!(!message.contains("did you mean"), "{message}");
+        assert!(message.contains("none of the 3 source files"), "{message}");
+    }
+
+    #[test]
+    fn a_glob_that_is_only_the_root_is_not_stripped_to_nothing() {
+        assert_eq!(glob_relative_to_root(Path::new(ROOT), "api"), None);
+    }
+}
+
 #[cfg(test)]
 mod scope_tests {
     use super::*;

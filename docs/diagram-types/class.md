@@ -309,7 +309,12 @@ diamonds genuinely earn their place.
 **Mermaid** (`classDiagram`): boxes with a stereotype line and member rows,
 `--group-by module|component` gathering classes into `namespace` blocks (one
 per file, or one per detected component; `--group` survives as a deprecated
-alias for `--group-by module`).
+alias for `--group-by module`). `--split DIR` refines the components exactly as
+it does for the component diagram (component.md §3.4), so a single-manifest
+package groups by subsystem instead of into one namespace. It changes nothing
+but component ownership, so `class` refuses it without `--group-by component`
+or with `-f html|json` (where grouping does not apply) rather than accept a
+flag that draws nothing different.
 
 **Colours are `style` lines, one per coloured class, after every class and
 relation** (`style <id> fill:…,stroke:…`, properties from `palette.rs`). Not
@@ -425,7 +430,7 @@ the centre.
 
 ```sh
 vizzle class <repo> [-o out.mmd|out.html] [-I glob] [-E glob] [-l python|typescript|rust]
-                   [--no-members] [--group-by none|module|component] [--externals]
+                   [--no-members] [--group-by none|module|component [--split DIR]] [--externals]
                    [--direction LR] [--title]
                    [--modules]                        # §2.5, off by default
                    [--highlight NAME,…] [--around NAME --depth N]   # §7b, the reader's lens
@@ -439,6 +444,22 @@ vizzle serve <repo> [--diff] [--base REV] [--head REV] [--host] [--port] [--open
 `--direction`, `-f`), so a filter written for `class` means the same on `diff`
 and `serve`. `--group-by component` is refused on `diff`, where the parsed set
 is the touched files and component ownership would be a guess.
+
+**Selecting nothing is an error, not an empty diagram.** On every command that
+walks a directory (`class`, `component`, `serve`, and `doc`, whose manifests
+carry the same selection), `-I` globs are matched against paths relative to
+the walked directory. When they keep no source from a tree that has some, the
+command fails and says so, naming how many sources there were and, when a glob
+repeats the end of the directory's own path (`apps/api/src/**` under
+`apps/api`), suggesting the stripped spelling. When the globs match only
+sources the excludes remove (tests are excluded by default), the error says
+that instead. A tree with no sources at all, or one emptied by `-E` or `-l`
+alone, still draws an empty diagram: there the selection did what it said.
+Why an error: a blank diagram reads as "this code has no structure", and the
+real cause, a glob written from the repository root, was invisible
+(2026-12-02: `component apps/backend -I 'apps/backend/src/…'` drew 0
+components and exited 0). `diff` already refused a selection that filtered
+every changed file away (`select_both`), so every command now agrees.
 
 Test sources (`test_*.py`, `*_test.py`, `tests/`, `conftest.py`; `*.test.ts(x)`, `*.spec.ts(x)`, `__tests__/`, `__snapshots__/`, `*.test.mts`) are excluded by default. Use `--tests` to include them. The default test set is `DEFAULT_TEST_GLOBS` in `vizzle-core`, not the CLI: the trailer and legend describe that rule as the single phrase `tests excluded` (after the caller's own `exclude <glob>` entries, before `lang`/`split`) instead of eleven `exclude` clauses that bury the caller's own globs. The core owns it because it is the layer that applies the rule, so only it can describe the rule truthfully; `--tests` drops the phrase. The CLI reads the same list (`_core.default_test_globs()`) for `--stats`. Measured on a six-PR release range of a TypeScript + Python monorepo with `--focus --zoom`: 14 zoom classes / 6,120 chars with tests; 8 / 2,720 without. `vizzle diff --stats FILE` reports `tests.modified` (unit: files) regardless of `--tests`, so a test-only PR reads `changed: false, tests.modified: 1` rather than "no structural change".
 

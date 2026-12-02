@@ -75,6 +75,7 @@ fn options(
     exclude = vec![],
     tests = false,
     langs = vec![],
+    splits = vec![],
     highlight = vec![],
     around = vec![],
     depth = 1,
@@ -92,6 +93,7 @@ fn class_diagram_from_dir(
     exclude: Vec<String>,
     tests: bool,
     langs: Vec<String>,
+    splits: Vec<String>,
     highlight: Vec<String>,
     around: Vec<String>,
     depth: usize,
@@ -107,7 +109,7 @@ fn class_diagram_from_dir(
         exclude,
         tests,
         langs,
-        splits: vec![],
+        splits,
     };
     let render = options(
         show_members,

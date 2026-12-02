@@ -127,6 +127,41 @@ impl SelectOptions {
         walk::Selector::new(&self.include, &self.exclusions(), &self.languages()?)
     }
 
+    /// Walk `root` under this selection. Include globs that keep nothing from
+    /// a tree that does have sources are an error, not an empty diagram: a
+    /// blank diagram reads as "this code has no structure", when the cause is
+    /// a glob spelled against the wrong base. An empty tree, or one emptied by
+    /// excludes or languages alone, stays an empty diagram.
+    fn collect(&self, root: &Path) -> Result<Files> {
+        let langs = self.languages()?;
+        let exclude = self.exclusions();
+        let files = walk::collect_files(root, &self.include, &exclude, &langs)?;
+        if !files.is_empty() || self.include.is_empty() {
+            return Ok(files);
+        }
+        let without = walk::collect_files(root, &[], &exclude, &langs)?;
+        if without.is_empty() {
+            return Ok(files);
+        }
+        // The globs did match, but only sources the exclusions remove: a
+        // different mistake, with a different fix.
+        if !walk::collect_files(root, &self.include, &[], &langs)?.is_empty() {
+            anyhow::bail!(
+                "the include globs ({}) match only sources that the excludes remove{}",
+                self.include.join(", "),
+                if self.tests {
+                    ""
+                } else {
+                    " (tests are excluded unless asked for)"
+                }
+            );
+        }
+        anyhow::bail!(
+            "{}",
+            walk::include_matched_nothing(root, &self.include, without.len())
+        )
+    }
+
     /// The selection as a reader sees it in a legend or trailer, one entry per
     /// rule; empty when nothing is filtered. Speaks in rule names, not CLI flag
     /// spellings — the core does not know how the CLI spells `-E`.
@@ -168,12 +203,7 @@ pub fn diagram_from_dir(
     render: &RenderOptions,
     lens: &Lens,
 ) -> Result<String> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let graph = parse::parse_files_with_manifests(&files, &manifests)?;
     let (graph, lit) = apply_class_lens(graph, lens)?;
@@ -336,12 +366,7 @@ fn select_both(
 
 /// Render a curated diagram (docs/curated-diagrams.md) for the repo at `root`.
 pub fn curated_from_dir(root: &Path, select: &SelectOptions, manifest: &str) -> Result<String> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let graph = parse::parse_files_with_manifests(&files, &manifests)?;
     let manifest = curated::parse_manifest(manifest)?;
@@ -350,12 +375,7 @@ pub fn curated_from_dir(root: &Path, select: &SelectOptions, manifest: &str) -> 
 
 /// Export the class graph for every supported source file under `root` as JSON.
 pub fn json_from_dir(root: &Path, select: &SelectOptions, lens: &Lens) -> Result<String> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let graph = parse::parse_files_with_manifests(&files, &manifests)?;
     let (graph, lit) = apply_class_lens(graph, lens)?;
@@ -397,12 +417,7 @@ fn component_graph_from_dir(
     root: &Path,
     select: &SelectOptions,
 ) -> Result<component::ComponentGraph> {
-    let files = walk::collect_files(
-        root,
-        &select.include,
-        &select.exclusions(),
-        &select.languages()?,
-    )?;
+    let files = select.collect(root)?;
     let manifests = walk::collect_manifests(root)?;
     let mut graph = component::build(&files, &manifests, &select.splits)?;
     graph.selection = select.describe();

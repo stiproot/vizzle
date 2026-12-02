@@ -1022,6 +1022,47 @@ def test_component_split_accepts_a_path_relative_to_the_walk_root(monolith: Path
     assert _component_count(result.output) == 4, result.output
 
 
+def test_class_split_nests_classes_under_each_subsystem(monolith: Path) -> None:
+    """One manifest, so without a split every class shares one namespace."""
+    whole = CliRunner().invoke(main, ["class", str(monolith / "svc"), "--group-by", "component"])
+    assert whole.exit_code == 0, whole.output
+    assert whole.output.count("namespace ") == 1, whole.output
+
+    split = CliRunner().invoke(main, ["class", str(monolith / "svc"), "--group-by", "component", "--split", "src/svc"])
+    assert split.exit_code == 0, split.output
+    for subsystem in ("api", "store", "audit"):
+        assert f"namespace {subsystem} {{" in split.output, split.output
+
+
+@pytest.mark.parametrize("extra", [[], ["--group-by", "module"], ["--group-by", "component", "-f", "json"]])
+def test_class_split_is_refused_where_it_would_change_nothing(monolith: Path, extra: list[str]) -> None:
+    result = CliRunner().invoke(main, ["class", str(monolith / "svc"), "--split", "src/svc", *extra])
+    assert result.exit_code != 0
+    assert "--group-by component" in result.output
+
+
+@pytest.mark.parametrize("command", ["class", "component"])
+def test_include_globs_that_keep_nothing_are_an_error_with_the_scoped_spelling(monolith: Path, command: str) -> None:
+    """A glob spelled from the repository root used to draw an empty diagram."""
+    result = CliRunner().invoke(main, [command, str(monolith / "svc"), "-I", "svc/src/svc/api/**"])
+    assert result.exit_code != 0
+    assert "relative to" in result.output
+    assert "did you mean src/svc/api/**?" in result.output
+
+
+def test_include_globs_that_match_only_tests_name_the_test_exclusion(monolith: Path) -> None:
+    (monolith / "svc" / "tests").mkdir()
+    (monolith / "svc" / "tests" / "test_app.py").write_text("class Case: ...\n")
+    result = CliRunner().invoke(main, ["class", str(monolith / "svc"), "-I", "tests/**"])
+    assert result.exit_code != 0
+    assert "tests are excluded" in result.output
+
+
+def test_include_globs_on_a_tree_with_no_sources_stay_an_empty_diagram(tmp_path: Path) -> None:
+    result = CliRunner().invoke(main, ["component", str(tmp_path), "-I", "src/**"])
+    assert result.exit_code == 0, result.output
+
+
 def test_component_split_rejects_a_missing_directory(monolith: Path) -> None:
     result = CliRunner().invoke(main, ["component", str(monolith), "--split", "svc/src/nowhere"])
     assert result.exit_code != 0
