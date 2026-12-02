@@ -184,7 +184,7 @@ impl SelectOptions {
             "the default test exclusion (tests are excluded unless asked for)".to_owned()
         };
         Err(EmptySelection(format!(
-            "the include globs ({globs}) match only sources that {cause} removes"
+            "the include globs ({globs}) match only sources removed by {cause}"
         ))
         .into())
     }
