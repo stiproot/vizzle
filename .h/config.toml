@@ -5,6 +5,9 @@
 # Written by `h workspaces init`. Commit it; .h/.gitignore says what stays out.
 charts_dir = ".h/charts"
 
+# Each workspace on this machine runs its own node, so each needs its own port: 4222 is h's own.
+events_port = 4226
+
 # Agent credentials, RELATIVE on purpose — this repo is self-contained and never reaches into
 # another checkout for them. It resolves against whichever root h runs from: the clone when you
 # fire from there, the worktree when an agent fires from inside one. That second case only works
